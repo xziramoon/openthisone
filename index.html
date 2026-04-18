@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <title>SENDER HUB | แอปหน้าจอคอมฝั่งวงเวียน</title>
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>body { font-family: 'Sarabun', sans-serif; background-color: #F3F4F6; scroll-behavior: smooth; }</style>
+</head>
+<body class="p-6 relative">
+    
+    <button onclick="window.scrollTo({top: 0, behavior: 'smooth'})" class="fixed bottom-8 right-8 bg-orange-600 text-white w-14 h-14 rounded-full shadow-2xl hover:bg-orange-700 transition-all z-50 flex items-center justify-center text-xl border-2 border-white">
+        <i class="fas fa-arrow-up"></i>
+    </button>
+
+    <input type="file" id="file-loader" accept=".json" class="hidden" onchange="handleFileLoad(event)">
+    
+    <div class="max-w-6xl mx-auto bg-white rounded-xl shadow-lg p-8 relative">
+        <div class="flex justify-between items-start border-b pb-4 mb-6">
+            <div>
+                <h1 class="text-3xl font-bold text-orange-600"><i class="fas fa-truck-loading"></i> SENDER HUB (หน้าจอคอมฝั่งวงเวียน)</h1>
+                <div class="mt-3 flex gap-4 text-sm font-semibold">
+                    <span id="db-status" class="text-yellow-600">🟡 กำลังโหลดชีท...</span>
+                    <span id="mqtt-status" class="text-red-600">🔴 รอเชื่อมต่อระบบ...</span>
+                </div>
+            </div>
+            <div class="flex gap-2">
+                <button onclick="showHistory()" class="bg-purple-50 text-purple-700 px-4 py-2 rounded-lg font-bold hover:bg-purple-100 shadow-sm border border-purple-200 transition"><i class="fas fa-history mr-1"></i> ประวัติส่งไปร้านเหนือ</button>
+                <button onclick="document.getElementById('file-loader').click()" class="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg font-bold hover:bg-gray-200 shadow-sm border border-gray-300 transition"><i class="fas fa-folder-open mr-1"></i> โหลดไฟล์</button>
+                <button onclick="saveToFile()" class="bg-orange-50 text-orange-700 px-4 py-2 rounded-lg font-bold hover:bg-orange-100 shadow-sm border border-orange-200 transition"><i class="fas fa-save mr-1"></i> เซฟไฟล์กันหาย</button>
+            </div>
+        </div>
+
+        <div class="flex flex-col md:flex-row gap-4 mb-6">
+            <div class="flex-1 bg-orange-50 p-5 rounded-lg border border-orange-200 shadow-sm relative overflow-hidden">
+                <div class="absolute left-0 top-0 bottom-0 w-2 bg-orange-500"></div>
+                <label class="text-lg font-bold text-orange-800 mb-2 block"><i class="fas fa-mobile-alt mr-2"></i> กล่องข้อความจาก "แอป พนง วงเวียน"</label>
+                <button onclick="showInboxMobile()" class="w-full bg-white border-2 border-orange-300 text-orange-700 rounded-lg font-bold hover:bg-orange-100 transition shadow-sm p-4 flex justify-between items-center text-lg relative">
+                    <span><i class="fas fa-inbox mr-2"></i> เปิดดูบิลที่ลูกน้องสแกนมา</span>
+                    <span id="badge-inbox-mobile" class="bg-red-500 text-white text-sm px-3 py-1 rounded-full shadow hidden">0</span>
+                </button>
+            </div>
+            <div class="flex flex-col gap-3 md:w-1/3">
+                <div class="bg-gray-50 border border-gray-200 p-4 rounded-lg flex justify-between items-center h-full shadow-sm">
+                    <div>
+                        <div class="text-xs font-bold text-gray-500 mb-1">รหัสบิลที่จะส่งให้ร้านเหนือ</div>
+                        <div id="bill-id-display" class="font-mono font-bold text-2xl text-orange-700 bg-orange-100 px-3 py-1 rounded">ยังไม่เปิดบิล</div>
+                        <div id="picker-display" class="text-sm font-bold text-gray-600 mt-2 hidden"><i class="fas fa-user text-orange-500 mr-1"></i> คนเบิก: <span>-</span></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="mb-6">
+            <div class="flex justify-between items-end mb-3">
+                <h2 class="text-xl font-bold text-gray-700">📦 รายการสินค้าที่จะส่ง (<span id="item-count">0</span> รายการ)</h2>
+                <div class="flex gap-2">
+                    <input type="text" id="manual-add" placeholder="พิมพ์บาร์โค้ด / ชื่อสินค้า" class="border border-gray-300 px-3 py-1.5 rounded text-sm outline-none focus:border-orange-500 w-64" onkeypress="if(event.key==='Enter') searchManualItem(this.value)">
+                    <button onclick="clearCurrentBill()" class="text-red-500 text-sm font-bold hover:text-red-700 hover:bg-red-50 px-2 py-1 rounded transition"><i class="fas fa-trash-alt mr-1"></i> ล้างรายการ</button>
+                </div>
+            </div>
+            
+            <div id="table-container" class="overflow-x-auto rounded-lg border border-gray-200 shadow-sm min-h-[300px] bg-gray-50">
+                <table class="w-full text-left border-collapse bg-white">
+                    <thead class="bg-gray-800 text-white text-sm">
+                        <tr>
+                            <th class="p-3 border-b w-12 text-center">#</th>
+                            <th class="p-3 border-b w-40">POS CODE</th>
+                            <th class="p-3 border-b text-left">ชื่อสินค้า</th>
+                            <th class="p-3 border-b w-36 text-center">จำนวนเบิก</th>
+                            <th class="p-3 border-b w-24 text-center">ลบ</th>
+                        </tr>
+                    </thead>
+                    <tbody id="table-body">
+                        <tr><td colspan="5" class="p-10 text-center text-gray-400 font-bold text-lg"><i class="fas fa-box-open text-3xl mb-2 block"></i> ยังไม่มีสินค้าในบิล</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="flex justify-end">
+            <button onclick="sendToNueaBranch()" id="btn-send" class="bg-green-600 text-white px-8 py-4 rounded-xl font-bold shadow-lg hover:bg-green-700 transition text-xl flex items-center disabled:bg-gray-400 disabled:shadow-none">
+                <i class="fas fa-paper-plane mr-3 text-2xl"></i> ยืนยันส่งข้อมูลให้ "ร้านเหนือ"
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // 🟢 ระบบ Cache Buster กันเบราว์เซอร์จำไฟล์ชีทเก่า
+        const CACHE_BUSTER = "&t=" + new Date().getTime();
+        const CLOUD_DB_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRvwTaBXGqCketFQkMuoRdcmff9y_NMSRt3gm0Ckv59hveKJ2e0xxc87GVGGhPeRddamADigVTspqTj/pub?gid=333739859&single=true&output=csv" + CACHE_BUSTER; 
+        const MQTT_BROKER = 'wss://broker.emqx.io:8084/mqtt';
+        
+        let masterDb = []; 
+        let inboxMobile = JSON.parse(localStorage.getItem('shub_inbox_mobile')) || {}; 
+        let currentItems = JSON.parse(localStorage.getItem('shub_current_items')) || [];
+        let currentBillId = localStorage.getItem('shub_current_bill') || "";
+        let currentPicker = localStorage.getItem('shub_current_picker') || "";
+        let senderHistory = JSON.parse(localStorage.getItem('shub_history_log')) || []; 
+        let client;
+
+        function getThaiDateTime() { const d = new Date(); const m = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]; return `${d.getDate()} ${m[d.getMonth()]} ${d.getFullYear()+543} เวลา ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')} น.`; }
+
+        // 🟢 โหลดข้อมูลพร้อม Try-Catch ดัก Error
+        Papa.parse(CLOUD_DB_URL, {
+            download: true, header: true, skipEmptyLines: true,
+            complete: function(results) { 
+                try {
+                    masterDb = results.data.map(row => ({ 
+                        Barcode: row['บาร์โค้ด'] || row.barcode || row.Barcode || row['รหัสแท่ง'] || "", 
+                        Name: row['รายละเอียด'] || row['ชื่อสินค้า'] || row.Name || row['รายการ'] || "", 
+                        Unit: row['หน่วยนับ'] || row.Unit || row['หน่วย'] || "ชิ้น", 
+                        posCode: row['รหัสสินค้า'] || row.Code || row.SKU || row['รหัส'] || row['บาร์โค้ด'] || row.Barcode || "" 
+                    }));
+                    document.getElementById('db-status').innerText = `🟢 โหลดฐานข้อมูลสำเร็จ`; document.getElementById('db-status').classList.replace('text-yellow-600', 'text-green-600');
+                    updateUI(); connectMQTT();
+                } catch(err) {
+                    document.getElementById('db-status').innerText = `🔴 ข้อมูลชีทผิดพลาด`; document.getElementById('db-status').classList.replace('text-yellow-600', 'text-red-600');
+                }
+            },
+            error: function() {
+                document.getElementById('db-status').innerText = `🔴 โหลดชีทล้มเหลว (เช็คเน็ต)`; document.getElementById('db-status').classList.replace('text-yellow-600', 'text-red-600');
+            }
+        });
+
+        // 🟢 ระบบเชื่อมต่อ MQTT แบบเสถียรสุด (มี Reconnect + ACK)
+        function connectMQTT() {
+            if(client) client.end();
+            const clientId = 'shub_' + Math.random().toString(16).substr(2, 8);
+            
+            client = mqtt.connect(MQTT_BROKER, {
+                clientId: clientId,
+                keepalive: 60,
+                reconnectPeriod: 5000
+            }); 
+            
+            client.on('connect', () => { 
+                document.getElementById('mqtt-status').innerText = "🟢 ระบบเชื่อมต่อแล้ว"; document.getElementById('mqtt-status').classList.replace('text-red-600', 'text-green-600'); 
+                client.subscribe("wangwian-mobile-to-hub"); // รับบิลจากมือถือ
+            });
+
+            client.on('offline', () => {
+                document.getElementById('mqtt-status').innerText = "🔴 ออฟไลน์ (รอเชื่อมต่อใหม่)"; document.getElementById('mqtt-status').classList.replace('text-green-600', 'text-red-600'); 
+            });
+
+            client.on('error', () => {
+                document.getElementById('mqtt-status').innerText = "🔴 การเชื่อมต่อล้มเหลว"; document.getElementById('mqtt-status').classList.replace('text-green-600', 'text-red-600'); 
+            });
+
+            client.on('message', (topic, message) => {
+                if(topic === "wangwian-mobile-to-hub") {
+                    try {
+                        const payload = JSON.parse(message.toString());
+                        
+                        // 🟢 สำคัญมาก! ตอบกลับมือถือ (ACK) ว่าคอมได้รับข้อมูลแล้ว มือถือจะได้ไม่ฟ้อง Error
+                        if (payload.msgId) {
+                            client.publish("wangwian-hub-ack", JSON.stringify({ msgId: payload.msgId }));
+                        }
+
+                        inboxMobile[payload.billId] = { items: payload.items, picker: payload.picker || "ไม่ระบุ" };
+                        saveData(); updateUI(); 
+                        Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: `📱 มีบิลใหม่จาก ${payload.picker || "ลูกน้อง"}!`, showConfirmButton: false, timer: 3000 });
+                    } catch(e) {
+                        console.error("Error parsing incoming message", e);
+                    }
+                }
+            });
+        }
+
+        function saveData() { localStorage.setItem('shub_inbox_mobile', JSON.stringify(inboxMobile)); localStorage.setItem('shub_current_items', JSON.stringify(currentItems)); localStorage.setItem('shub_current_bill', currentBillId); localStorage.setItem('shub_current_picker', currentPicker); }
+
+        function showInboxMobile() {
+            const bills = Object.keys(inboxMobile); if(bills.length === 0) return Swal.fire({toast:true, position:'top', title:'ไม่มีบิลจากมือถือ', icon:'info', showConfirmButton:false, timer:1500});
+            let html = '<div class="text-left max-h-[300px] overflow-y-auto pb-2">';
+            bills.forEach(id => {
+                let data = inboxMobile[id];
+                html += `<div class="border-2 border-orange-200 p-3 mb-2 rounded-xl bg-orange-50 flex justify-between items-center hover:bg-orange-100 transition">
+                        <div><div class="font-bold text-orange-800 text-lg">${id}</div><div class="text-[11px] text-gray-500"><i class="fas fa-user text-orange-400"></i> ${data.picker} | ${data.items.length} รายการ</div></div>
+                        <button onclick="loadBillFromMobile('${id}')" class="bg-orange-600 text-white px-4 py-2 rounded-lg font-bold hover:bg-orange-700 shadow-sm">นำมาตรวจสอบ</button></div>`;
+            }); html += '</div>'; Swal.fire({ title: '📥 กล่องข้อความจากมือถือ', html: html, showConfirmButton: false });
+        }
+
+        window.loadBillFromMobile = function(id) {
+            Swal.close();
+            let newItems = inboxMobile[id].items; let newPicker = inboxMobile[id].picker;
+            if(currentItems.length > 0) {
+                Swal.fire({ title: 'รวมกับบิลหน้าจอไหม?', text: 'ต้องการนำบิลนี้มารวมกัน หรือแทนที่ของเดิมทั้งหมด?', icon: 'question', showDenyButton: true, showCancelButton: true, confirmButtonText: 'แทนที่ของเดิม', denyButtonText: 'ควบรวมกัน (Batch)'
+                }).then((r) => {
+                    if (r.isConfirmed) { 
+                        currentItems = newItems; currentBillId = id; currentPicker = newPicker; 
+                        delete inboxMobile[id]; saveData(); updateUI(); 
+                    } 
+                    else if (r.isDenied) { 
+                        newItems.forEach(newItem => { 
+                            let idx = currentItems.findIndex(i => i.posCode === newItem.posCode || i.barcode === newItem.barcode); 
+                            if(idx > -1) currentItems[idx].reqQty += newItem.reqQty; else currentItems.push(newItem); 
+                        });
+                        currentBillId = currentBillId.includes('BATCH') ? currentBillId : `BATCH-${Date.now().toString().slice(-5)}`; currentPicker += ` & ${newPicker}`;
+                        delete inboxMobile[id]; saveData(); updateUI();
+                    }
+                });
+            } else { 
+                currentItems = newItems; currentBillId = id; currentPicker = newPicker; 
+                delete inboxMobile[id]; saveData(); updateUI(); 
+                Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `ดึงบิลสำเร็จ`, showConfirmButton: false, timer: 1500 }); 
+            }
+        }
+
+        window.searchManualItem = function(query) {
+            query = query.toLowerCase().trim(); document.getElementById('manual-add').value = '';
+            if(!query) return;
+            let exactMatch = masterDb.find(i => i.Barcode.toLowerCase() === query || i.posCode.toLowerCase() === query);
+            if (exactMatch) { addManualItemToBill(exactMatch); return; }
+            
+            let matches = masterDb.filter(i => i.Barcode.toLowerCase().includes(query) || i.Name.toLowerCase().includes(query) || i.posCode.toLowerCase().includes(query));
+            if (matches.length === 0) { Swal.fire({toast:true, position:'top', icon:'error', title:'ไม่พบสินค้า', showConfirmButton:false, timer:1500}); } 
+            else if (matches.length === 1) { addManualItemToBill(matches[0]); } 
+            else {
+                let html = '<div class="text-left max-h-[300px] overflow-y-auto">';
+                matches.forEach((m, idx) => { html += `<div class="border-b p-3 hover:bg-gray-50 cursor-pointer" onclick="Swal.close(); selectManualResult(${idx})"><div class="font-bold text-sm">${m.Name}</div><div class="text-xs text-blue-600">${m.posCode}</div></div>`; });
+                html += '</div>'; window.tempManualResults = matches; Swal.fire({ title: 'พบหลายรายการ', html: html, showConfirmButton: false });
+            }
+        }
+
+        window.selectManualResult = function(index) { if(window.tempManualResults && window.tempManualResults[index]) { addManualItemToBill(window.tempManualResults[index]); window.tempManualResults = null; } }
+
+        function addManualItemToBill(dbItem) {
+            if(!currentBillId) { currentBillId = `REQ-${Date.now().toString().slice(-6)}`; currentPicker = "แอดมินคอมพิวเตอร์"; }
+            let posCode = dbItem.posCode || dbItem.Barcode; 
+            let idx = currentItems.findIndex(i => i.posCode === posCode || i.barcode === dbItem.Barcode);
+            
+            if(idx > -1) {
+                currentItems[idx].reqQty += 1; 
+            } else { 
+                currentItems.unshift({ 
+                    barcode: dbItem.Barcode, 
+                    original_barcode: dbItem.Barcode, 
+                    name: dbItem.Name, 
+                    unit: dbItem.Unit || "ชิ้น", 
+                    reqQty: 1, 
+                    posCode: posCode 
+                }); 
+            }
+            saveData(); updateUI(); Swal.fire({toast:true, position:'top', icon:'success', title:`เพิ่ม ${dbItem.Name}`, showConfirmButton:false, timer:1000});
+        }
+
+        function updateUI() {
+            document.getElementById('bill-id-display').innerText = currentBillId || "ยังไม่เปิดบิล";
+            document.getElementById('item-count').innerText = currentItems.length;
+            
+            const pickerDisplay = document.getElementById('picker-display');
+            if(currentPicker) { pickerDisplay.classList.remove('hidden'); pickerDisplay.querySelector('span').innerText = currentPicker; } else { pickerDisplay.classList.add('hidden'); }
+
+            const badge = document.getElementById('badge-inbox-mobile'); let inboxCount = Object.keys(inboxMobile).length;
+            if(inboxCount > 0) { badge.innerText = inboxCount; badge.classList.remove('hidden'); } else { badge.classList.add('hidden'); }
+
+            const btnSend = document.getElementById('btn-send');
+            if(currentItems.length > 0) { btnSend.disabled = false; btnSend.classList.add('animate-pulse'); } else { btnSend.disabled = true; btnSend.classList.remove('animate-pulse'); }
+
+            const tbody = document.getElementById('table-body');
+            if (currentItems.length === 0) { tbody.innerHTML = `<tr><td colspan="5" class="p-10 text-center text-gray-400 font-bold text-lg"><i class="fas fa-box-open text-3xl mb-2 block"></i> ยังไม่มีสินค้าในบิล</td></tr>`; return; }
+
+            let htmlStr = '';
+            currentItems.forEach((item, index) => {
+                htmlStr += `<tr class="border-b transition hover:bg-orange-50">
+                    <td class="p-3 text-center text-gray-400 font-bold">${index + 1}</td>
+                    <td class="p-3 font-mono text-sm text-blue-600 font-bold">${item.posCode || item.barcode}</td>
+                    <td class="p-3 text-left font-bold text-gray-800">${item.name}</td>
+                    <td class="p-3 text-center"><div class="flex items-center justify-center gap-2"><button onclick="adjustQty(${index}, -1)" class="w-8 h-8 rounded-full bg-gray-200 hover:bg-gray-300 text-gray-600 font-bold">-</button><input type="number" value="${item.reqQty}" min="1" onchange="manualQty(${index}, this.value)" class="w-16 text-center border border-gray-300 rounded py-1 font-bold text-indigo-700 outline-none focus:ring-2 focus:ring-orange-400"><button onclick="adjustQty(${index}, 1)" class="w-8 h-8 rounded-full bg-gray-200 hover:bg-gray-300 text-gray-600 font-bold">+</button><span class="text-xs text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">${item.unit}</span></div></td>
+                    <td class="p-3 text-center"><button onclick="removeItem(${index})" class="text-red-500 hover:text-red-700 bg-red-50 hover:bg-red-100 p-2 rounded-lg transition"><i class="fas fa-trash-alt"></i></button></td>
+                </tr>`;
+            }); tbody.innerHTML = htmlStr;
+        }
+
+        function adjustQty(index, amount) { currentItems[index].reqQty += amount; if(currentItems[index].reqQty < 1) currentItems[index].reqQty = 1; saveData(); updateUI(); }
+        function manualQty(index, val) { let num = parseInt(val); if(isNaN(num) || num < 1) num = 1; currentItems[index].reqQty = num; saveData(); updateUI(); }
+        function removeItem(index) { currentItems.splice(index, 1); saveData(); updateUI(); }
+        function clearCurrentBill() { if(currentItems.length === 0) return; Swal.fire({ title: 'ยืนยันล้างข้อมูล?', icon: 'warning', showCancelButton: true, confirmButtonColor: '#EF4444', confirmButtonText: 'ลบทิ้ง' }).then((r) => { if (r.isConfirmed) { currentItems = []; currentBillId = ""; currentPicker = ""; saveData(); updateUI(); } }); }
+
+        // 🟢 ยิงข้อมูลข้ามสาขาไปที่ ท่อ branch-nuea-receive (ส่งให้คอมร้านเหนือ)
+        function sendToNueaBranch() {
+            if(currentItems.length === 0 || !client || !client.connected) return Swal.fire('เกิดข้อผิดพลาด', 'ไม่มีสินค้าในบิล หรือระบบออฟไลน์', 'error');
+            Swal.fire({ title: 'ยืนยันส่งข้อมูลไปร้านเหนือ?', text: `ส่งข้อมูลบิล ${currentBillId} (${currentItems.length} รายการ)`, icon: 'question', showCancelButton: true, confirmButtonColor: '#16A34A', confirmButtonText: 'ส่งข้ามสาขาเลย!'
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    client.publish("branch-nuea-receive", JSON.stringify({ billId: currentBillId, picker: currentPicker, items: currentItems }));
+                    senderHistory.unshift({ billId: currentBillId, picker: currentPicker, action: "ส่งไปร้านเหนือ", timestamp: getThaiDateTime(), items: JSON.parse(JSON.stringify(currentItems)) });
+                    if(senderHistory.length > 100) senderHistory.pop(); localStorage.setItem('shub_history_log', JSON.stringify(senderHistory));
+                    Swal.fire({ icon: 'success', title: 'ส่งสำเร็จ!', text: 'ข้อมูลวิ่งไปเข้าคอมร้านเหนือเรียบร้อยแล้ว', timer: 2000, showConfirmButton: false });
+                    currentItems = []; currentBillId = ""; currentPicker = ""; saveData(); updateUI();
+                }
+            });
+        }
+
+        function showHistory() {
+            if(senderHistory.length === 0) return Swal.fire({toast:true, position:'top', icon:'info', title:'ยังไม่มีประวัติ', showConfirmButton:false, timer:1500});
+            let html = '<div class="text-left max-h-[400px] overflow-y-auto pr-2">';
+            senderHistory.forEach((log, index) => { html += `<div class="border rounded-lg p-3 mb-3 bg-gray-50 flex justify-between items-center shadow-sm"><div><div class="font-bold text-orange-600 text-lg font-mono">${log.billId}</div><div class="text-xs text-gray-500">${log.timestamp}</div><div class="text-sm font-bold text-green-600 mt-1"><i class="fas fa-check-circle mr-1"></i>${log.action}</div></div><div class="flex flex-col gap-2"><div class="bg-white border text-gray-700 px-3 py-1 rounded font-bold text-sm text-center">${log.items ? log.items.length : 0} รายการ</div><button onclick="downloadHistoryJSON(${index})" class="bg-gray-800 text-white px-3 py-1.5 rounded text-xs font-bold hover:bg-black transition shadow-sm"><i class="fas fa-download mr-1"></i> โหลดไฟล์</button></div></div>`; });
+            html += '</div>'; Swal.fire({ title: '<i class="fas fa-history text-purple-600 mr-2"></i> ประวัติส่งไปร้านเหนือ', html: html, showConfirmButton: true, confirmButtonText: 'ปิดหน้าต่าง' });
+        }
+        
+        window.downloadHistoryJSON = function(index) { const log = senderHistory[index]; const dataObj = { billId: log.billId, picker: log.picker, state: "SENDER_HISTORY", timestamp: log.timestamp, items: log.items }; const blob = new Blob([JSON.stringify(dataObj, null, 2)], { type: "application/json" }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `SenderLog_${log.billId}.json`; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(a.href); }
+        
+        function saveToFile() {
+            if (currentItems.length === 0) return Swal.fire({toast:true, position:'top', icon:'warning', title:'ไม่มีข้อมูลให้เซฟ', showConfirmButton:false, timer:1500});
+            const blob = new Blob([JSON.stringify({ billId: currentBillId, picker: currentPicker, state: "SENDER_DRAFT", timestamp: getThaiDateTime(), items: currentItems }, null, 2)], { type: "application/json" });
+            const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `Draft_${currentBillId}.json`; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(a.href); Swal.fire({toast: true, position: 'top-end', icon: 'success', title: 'เซฟไฟล์สำเร็จ!', showConfirmButton: false, timer: 1500});
+        }
+        
+        function handleFileLoad(event) {
+            const file = event.target.files[0]; if (!file) return; const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const data = JSON.parse(e.target.result);
+                    if (data.items && Array.isArray(data.items)) { currentItems = data.items; currentBillId = data.billId || `REQ-${Date.now().toString().slice(-6)}`; currentPicker = data.picker || ""; saveData(); updateUI(); Swal.fire({ title: 'โหลดไฟล์สำเร็จ', text: `ดึงข้อมูล ${data.items.length} รายการ`, icon: 'success', timer: 1500, showConfirmButton: false }); }
+                } catch (err) { Swal.fire('ข้อผิดพลาด', 'ไฟล์ไม่ถูกต้อง', 'error'); } event.target.value = ''; 
+            }; reader.readAsText(file);
+        }
+    </script>
+</body>
+</html>
