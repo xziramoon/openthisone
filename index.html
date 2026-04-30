@@ -90,7 +90,6 @@
     </div>
 
     <script>
-        // 🟢 ระบบ Cache Buster กันเบราว์เซอร์จำไฟล์ชีทเก่า
         const CACHE_BUSTER = "&t=" + new Date().getTime();
         const CLOUD_DB_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQqTY3e2U2vzLTefmUK35bwNq6Z0c18h_ticdPTC2vcczVDPY4AKoKVxsZRfU2eZYxugE2fPnf2HWMk/pub?gid=57248429&single=true&output=csv" + CACHE_BUSTER; 
         const MQTT_BROKER = 'wss://broker.emqx.io:8084/mqtt';
@@ -105,68 +104,81 @@
 
         function getThaiDateTime() { const d = new Date(); const m = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]; return `${d.getDate()} ${m[d.getMonth()]} ${d.getFullYear()+543} เวลา ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')} น.`; }
 
-        // 🟢 โหลดข้อมูลพร้อม Try-Catch ดัก Error
+       // 🟢 ระบบดึงข้อมูลและทำความสะอาด (Data Sanitization) - [อัปเดตแก้ชื่อไม่ขึ้น]
         Papa.parse(CLOUD_DB_URL, {
-            download: true, header: true, skipEmptyLines: true,
+            download: true, 
+            header: true, 
+            skipEmptyLines: true,
+            transformHeader: function(h) {
+                // ลบช่องว่างและอักขระซ่อนที่แฝงมากับไฟล์ CSV
+                return h.trim().replace(/^[\u200B\u200C\u200D\u200E\u200F\uFEFF]/,"");
+            },
             complete: function(results) { 
                 try {
-                    masterDb = results.data.map(row => ({ 
-                        Barcode: row['บาร์โค้ด'] || row.barcode || row.Barcode || row['รหัสแท่ง'] || "", 
-                        Name: row['รายละเอียด'] || row['ชื่อสินค้า'] || row.Name || row['รายการ'] || "", 
-                        Unit: row['หน่วยนับ'] || row.Unit || row['หน่วย'] || "ชิ้น", 
-                        posCode: row['รหัสสินค้า'] || row.Code || row.SKU || row['รหัส'] || row['บาร์โค้ด'] || row.Barcode || "" 
-                    }));
-                    document.getElementById('db-status').innerText = `🟢 โหลดฐานข้อมูลสำเร็จ`; document.getElementById('db-status').classList.replace('text-yellow-600', 'text-green-600');
+                    // [เสริม] พิมพ์หัวคอลัมน์ลง Console (กด F12 ดูได้) เพื่อให้เรารู้ว่าชีทใช้ชื่ออะไรแน่
+                    if(results.data.length > 0) {
+                        console.log("📌 หัวคอลัมน์ในชีทของคุณอ่านได้ตามนี้:", Object.keys(results.data[0]));
+                    }
+
+                    masterDb = results.data.map(row => {
+                        // ดึงบาร์โค้ด (ถ้าไม่เจอให้ดึงคอลัมน์แรกสุดมาใช้)
+                        let barcode = String(row['บาร์โค้ด'] || row['Barcode'] || row['barcode'] || row['รหัสแท่ง'] || row['รหัสสินค้า'] || row[Object.keys(row)[0]] || "").trim();
+                        
+                        // 🛠️ แก้ไขตรงนี้: เพิ่มคำดักจับชื่อสินค้าให้ครอบคลุม และถ้าหาไม่เจอจริงๆ ให้ดึง "คอลัมน์ที่ 2" มาโชว์แทนอัตโนมัติ
+                        let name = String(row['ชื่อสินค้า'] || row['รายละเอียด'] || row['ชื่อ'] || row['สินค้า'] || row['รายการ'] || row['Name'] || row['Description'] || row['Item'] || row[Object.keys(row)[1]] || "ไม่มีชื่อสินค้า").trim();
+                        
+                        let unit = String(row['หน่วยนับ'] || row['หน่วย'] || row['Unit'] || "ชิ้น").trim();
+                        let posCode = String(row['รหัสสินค้า'] || row['posCode'] || row['Code'] || row['SKU'] || row['รหัส'] || barcode).trim();
+
+                        return { 
+                            Barcode: barcode, 
+                            Name: name, 
+                            Unit: unit, 
+                            posCode: posCode,
+                            _search_bc: barcode.toLowerCase(),
+                            _search_pc: posCode.toLowerCase(),
+                            _search_name: name.toLowerCase()
+                        };
+                    });
+                    document.getElementById('db-status').innerText = `🟢 โหลดฐานข้อมูลสำเร็จ (${masterDb.length} รายการ)`; 
+                    document.getElementById('db-status').classList.replace('text-yellow-600', 'text-green-600');
                     updateUI(); connectMQTT();
                 } catch(err) {
-                    document.getElementById('db-status').innerText = `🔴 ข้อมูลชีทผิดพลาด`; document.getElementById('db-status').classList.replace('text-yellow-600', 'text-red-600');
+                    console.error("Data Mapping Error:", err);
+                    document.getElementById('db-status').innerText = `🔴 ข้อมูลชีทผิดรูปแบบ`; 
+                    document.getElementById('db-status').classList.replace('text-yellow-600', 'text-red-600');
                 }
             },
             error: function() {
-                document.getElementById('db-status').innerText = `🔴 โหลดชีทล้มเหลว (เช็คเน็ต)`; document.getElementById('db-status').classList.replace('text-yellow-600', 'text-red-600');
+                document.getElementById('db-status').innerText = `🔴 โหลดชีทล้มเหลว (เช็คเน็ต)`; 
+                document.getElementById('db-status').classList.replace('text-yellow-600', 'text-red-600');
             }
         });
-
-        // 🟢 ระบบเชื่อมต่อ MQTT แบบเสถียรสุด (มี Reconnect + ACK)
+        // 🟢 เชื่อมต่อ MQTT
         function connectMQTT() {
             if(client) client.end();
             const clientId = 'shub_' + Math.random().toString(16).substr(2, 8);
             
-            client = mqtt.connect(MQTT_BROKER, {
-                clientId: clientId,
-                keepalive: 60,
-                reconnectPeriod: 5000
-            }); 
+            client = mqtt.connect(MQTT_BROKER, { clientId: clientId, keepalive: 60, reconnectPeriod: 5000 }); 
             
             client.on('connect', () => { 
                 document.getElementById('mqtt-status').innerText = "🟢 ระบบเชื่อมต่อแล้ว"; document.getElementById('mqtt-status').classList.replace('text-red-600', 'text-green-600'); 
-                client.subscribe("wangwian-mobile-to-hub"); // รับบิลจากมือถือ
+                client.subscribe("wangwian-mobile-to-hub");
             });
 
-            client.on('offline', () => {
-                document.getElementById('mqtt-status').innerText = "🔴 ออฟไลน์ (รอเชื่อมต่อใหม่)"; document.getElementById('mqtt-status').classList.replace('text-green-600', 'text-red-600'); 
-            });
-
-            client.on('error', () => {
-                document.getElementById('mqtt-status').innerText = "🔴 การเชื่อมต่อล้มเหลว"; document.getElementById('mqtt-status').classList.replace('text-green-600', 'text-red-600'); 
-            });
+            client.on('offline', () => { document.getElementById('mqtt-status').innerText = "🔴 ออฟไลน์ (รอเชื่อมต่อใหม่)"; document.getElementById('mqtt-status').classList.replace('text-green-600', 'text-red-600'); });
+            client.on('error', () => { document.getElementById('mqtt-status').innerText = "🔴 การเชื่อมต่อล้มเหลว"; document.getElementById('mqtt-status').classList.replace('text-green-600', 'text-red-600'); });
 
             client.on('message', (topic, message) => {
                 if(topic === "wangwian-mobile-to-hub") {
                     try {
                         const payload = JSON.parse(message.toString());
-                        
-                        // 🟢 สำคัญมาก! ตอบกลับมือถือ (ACK) ว่าคอมได้รับข้อมูลแล้ว มือถือจะได้ไม่ฟ้อง Error
-                        if (payload.msgId) {
-                            client.publish("wangwian-hub-ack", JSON.stringify({ msgId: payload.msgId }));
-                        }
+                        if (payload.msgId) client.publish("wangwian-hub-ack", JSON.stringify({ msgId: payload.msgId }));
 
                         inboxMobile[payload.billId] = { items: payload.items, picker: payload.picker || "ไม่ระบุ" };
                         saveData(); updateUI(); 
                         Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: `📱 มีบิลใหม่จาก ${payload.picker || "ลูกน้อง"}!`, showConfirmButton: false, timer: 3000 });
-                    } catch(e) {
-                        console.error("Error parsing incoming message", e);
-                    }
+                    } catch(e) { console.error("MQTT Error:", e); }
                 }
             });
         }
@@ -196,7 +208,8 @@
                     } 
                     else if (r.isDenied) { 
                         newItems.forEach(newItem => { 
-                            let idx = currentItems.findIndex(i => i.posCode === newItem.posCode || i.barcode === newItem.barcode); 
+                            // เช็คของซ้ำด้วย Lowercase String กันพลาด
+                            let idx = currentItems.findIndex(i => String(i.posCode).toLowerCase() === String(newItem.posCode).toLowerCase() || String(i.barcode).toLowerCase() === String(newItem.barcode).toLowerCase()); 
                             if(idx > -1) currentItems[idx].reqQty += newItem.reqQty; else currentItems.push(newItem); 
                         });
                         currentBillId = currentBillId.includes('BATCH') ? currentBillId : `BATCH-${Date.now().toString().slice(-5)}`; currentPicker += ` & ${newPicker}`;
@@ -210,13 +223,18 @@
             }
         }
 
+        // 🟢 ระบบค้นหาสินค้า (Robust Search)
         window.searchManualItem = function(query) {
-            query = query.toLowerCase().trim(); document.getElementById('manual-add').value = '';
-            if(!query) return;
-            let exactMatch = masterDb.find(i => i.Barcode.toLowerCase() === query || i.posCode.toLowerCase() === query);
+            let cleanQuery = String(query).toLowerCase().trim(); // ทำความสะอาดคีย์เวิร์ด
+            document.getElementById('manual-add').value = '';
+            if(!cleanQuery) return;
+            
+            // ค้นหาเป๊ะๆ (Exact Match) ด้วยคีย์เวิร์ดที่เตรียมไว้
+            let exactMatch = masterDb.find(i => i._search_bc === cleanQuery || i._search_pc === cleanQuery);
             if (exactMatch) { addManualItemToBill(exactMatch); return; }
             
-            let matches = masterDb.filter(i => i.Barcode.toLowerCase().includes(query) || i.Name.toLowerCase().includes(query) || i.posCode.toLowerCase().includes(query));
+            // ค้นหาแบบบางส่วน (Partial Match)
+            let matches = masterDb.filter(i => i._search_bc.includes(cleanQuery) || i._search_name.includes(cleanQuery) || i._search_pc.includes(cleanQuery));
             if (matches.length === 0) { Swal.fire({toast:true, position:'top', icon:'error', title:'ไม่พบสินค้า', showConfirmButton:false, timer:1500}); } 
             else if (matches.length === 1) { addManualItemToBill(matches[0]); } 
             else {
@@ -231,7 +249,9 @@
         function addManualItemToBill(dbItem) {
             if(!currentBillId) { currentBillId = `REQ-${Date.now().toString().slice(-6)}`; currentPicker = "แอดมินคอมพิวเตอร์"; }
             let posCode = dbItem.posCode || dbItem.Barcode; 
-            let idx = currentItems.findIndex(i => i.posCode === posCode || i.barcode === dbItem.Barcode);
+            
+            // เช็คของซ้ำ (กันพลาดเรื่องตัวพิมพ์เล็ก/ใหญ่)
+            let idx = currentItems.findIndex(i => String(i.posCode).toLowerCase() === String(posCode).toLowerCase() || String(i.barcode).toLowerCase() === String(dbItem.Barcode).toLowerCase());
             
             if(idx > -1) {
                 currentItems[idx].reqQty += 1; 
@@ -281,7 +301,6 @@
         function removeItem(index) { currentItems.splice(index, 1); saveData(); updateUI(); }
         function clearCurrentBill() { if(currentItems.length === 0) return; Swal.fire({ title: 'ยืนยันล้างข้อมูล?', icon: 'warning', showCancelButton: true, confirmButtonColor: '#EF4444', confirmButtonText: 'ลบทิ้ง' }).then((r) => { if (r.isConfirmed) { currentItems = []; currentBillId = ""; currentPicker = ""; saveData(); updateUI(); } }); }
 
-        // 🟢 ยิงข้อมูลข้ามสาขาไปที่ ท่อ branch-nuea-receive (ส่งให้คอมร้านเหนือ)
         function sendToNueaBranch() {
             if(currentItems.length === 0 || !client || !client.connected) return Swal.fire('เกิดข้อผิดพลาด', 'ไม่มีสินค้าในบิล หรือระบบออฟไลน์', 'error');
             Swal.fire({ title: 'ยืนยันส่งข้อมูลไปร้านเหนือ?', text: `ส่งข้อมูลบิล ${currentBillId} (${currentItems.length} รายการ)`, icon: 'question', showCancelButton: true, confirmButtonColor: '#16A34A', confirmButtonText: 'ส่งข้ามสาขาเลย!'
